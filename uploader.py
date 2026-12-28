@@ -16,15 +16,22 @@ OVERHEAD = 32  # примерный размер служебных полей �
 
 
 class Uploader:
-    def __init__(self, url, token, name, status, clock):
-        """status() возвращает текст состояния захвата, clock() - время агента."""
+    def __init__(self, url, token, name, status, clock, port=None):
+        """status() возвращает текст состояния захвата, clock() - время агента.
+
+        port - порт сервера, если его нет в url. Без него берётся 80 или 443.
+        """
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError("адрес сервера должен начинаться с http:// или https://")
+        if port and parts.port and port != parts.port:
+            raise ValueError(f"в адресе указан порт {parts.port}, а в --port {port}")
         self.insecure = parts.scheme == "http" and parts.hostname not in ("127.0.0.1", "localhost", "::1")
         connection = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-        self._connection = connection(parts.hostname, parts.port, timeout=10)
+        self._connection = connection(parts.hostname, parts.port or port, timeout=10)
         self._path = parts.path.rstrip("/") + INGEST_PATH
+        host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        self.address = f"{parts.scheme}://{host}:{self._connection.port}"
         self._token = token
         self._name = name
         self._status = status

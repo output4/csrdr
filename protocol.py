@@ -3,6 +3,7 @@
 Пачка: длина заголовка (uint32), JSON-заголовок, затем пакеты подряд.
 Заголовок: name, session, seq, sent_at, status, dropped.
 """
+import argparse
 import json
 import os
 import secrets
@@ -11,6 +12,7 @@ import struct
 from pathlib import Path
 from typing import NamedTuple
 
+DEFAULT_PORT = 8765
 INGEST_PATH = "/api/packets"
 MAX_BODY = 4 * 1024 * 1024
 TOKEN_ENV = "CS2_TOKEN"
@@ -71,6 +73,13 @@ def decode_batch(body):
         return header, packets
     except (struct.error, KeyError, TypeError, OverflowError) as error:
         raise ValueError(f"неверный формат пачки: {error}") from error
+
+
+def port_number(text):
+    """Тип аргумента --port для argparse."""
+    if not text.isdecimal() or not 1 <= int(text) <= 65535:
+        raise argparse.ArgumentTypeError(f"порт должен быть числом от 1 до 65535, а не «{text}»")
+    return int(text)
 
 
 def load_token(create=False):

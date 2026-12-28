@@ -1,6 +1,7 @@
 """Сервер: принимает пакеты от агентов и показывает их анализ в браузере.
 
   python3 server.py                 только с этой машины (SSH-туннель или прокси с HTTPS)
+  python3 server.py --port 9000     другой порт
   python3 server.py --host 0.0.0.0  доступ из сети; HTTP не шифруется
 
 Для работы нужны server.py, analyzer.py, protocol.py и dashboard.html.
@@ -20,7 +21,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from analyzer import Analyzer
-from protocol import INGEST_PATH, MAX_BODY, TOKEN_FILE, decode_batch, load_token
+from protocol import (
+    DEFAULT_PORT, INGEST_PATH, MAX_BODY, TOKEN_FILE, decode_batch, load_token, port_number,
+)
 
 DASHBOARD = Path(__file__).with_name("dashboard.html")
 OFFLINE_AFTER = 5
@@ -180,14 +183,18 @@ def main():
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--host", default="127.0.0.1", help="адрес для приёма (127.0.0.1)")
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--port", type=port_number, default=DEFAULT_PORT, help=f"порт сервера ({DEFAULT_PORT})"
+    )
     args = parser.parse_args()
     try:
         token = load_token(create=True)
         server = make_server(args.host, args.port, Hub(), token)
     except (OSError, ValueError) as error:
         sys.exit(f"Ошибка запуска: {error}")
-    print(f"Сервер: http://{args.host}:{args.port}  (Ctrl+C - выход)")
+    shown_host = "<IP этого сервера>" if args.host in ("0.0.0.0", "") else args.host
+    print(f"Веб-интерфейс: http://{shown_host}:{args.port}  (Ctrl+C - выход)")
+    print("Вход: имя любое, пароль - токен")
     print(f"Токен: переменная CS2_TOKEN или файл {TOKEN_FILE}", flush=True)
     try:
         server.serve_forever()

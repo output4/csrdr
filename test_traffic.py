@@ -1,3 +1,4 @@
+import argparse
 import base64
 import contextlib
 import http.client
@@ -12,7 +13,7 @@ import unittest
 
 import capture
 from analyzer import Analyzer
-from protocol import decode_batch, encode_batch
+from protocol import decode_batch, encode_batch, port_number
 from server import Hub, make_server
 from uploader import Uploader
 
@@ -179,6 +180,24 @@ class DeliveryTests(unittest.TestCase):
         up.add(packet(1000.0))
         self.run_until(up, lambda: up.error)
         self.assertEqual(hub.agents, {})
+
+    def test_server_port_sources(self):
+        def address(url, port=None):
+            return Uploader(url, "t", "pc", str, float, port).address
+
+        self.assertEqual(address("http://host", 9000), "http://host:9000")
+        self.assertEqual(address("http://host:9000"), "http://host:9000")
+        self.assertEqual(address("http://host:9000", 9000), "http://host:9000")
+        self.assertEqual(address("https://host"), "https://host:443")
+        self.assertEqual(address("http://[::1]", 9000), "http://[::1]:9000")
+        with self.assertRaises(ValueError):
+            address("http://host:9000", 9001)
+
+    def test_port_range(self):
+        self.assertEqual(port_number("65535"), 65535)
+        for text in ("0", "65536", "-1", "abc", ""):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                port_number(text)
 
     def test_queue_is_bounded(self):
         up = self.uploader(1)
