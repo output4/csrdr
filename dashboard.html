@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Трафик CS2</title>
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --line:#2e333c; --text:#e6e8eb; --dim:#969ca8; --in:#4fa3ff; --out:#f0a13c; --bad:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:20px; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif; }
+  header { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:baseline; margin-bottom:16px; }
+  h1 { font-size:20px; margin:0; }
+  h2 { font-size:13px; font-weight:600; margin:0 0 8px; }
+  select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font:inherit; }
+  #status, .dim { color:var(--dim); }
+  #status.error { color:var(--bad); }
+  .grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); }
+  .cards { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); margin-bottom:12px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; min-width:0; overflow-x:auto; }
+  .value { font-size:22px; font-variant-numeric:tabular-nums; }
+  canvas { display:block; width:100%; height:170px; }
+  .in { color:var(--in); } .out { color:var(--out); }
+  table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  th, td { text-align:right; padding:4px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--dim); font-weight:500; }
+  th:first-child, td:first-child { text-align:left; padding-left:0; }
+  tr.idle td { color:var(--dim); }
+  #events { list-style:none; margin:0; padding:0; max-height:260px; overflow:auto; }
+  #events li { padding:3px 0; }
+  #events time { color:var(--dim); margin-right:10px; }
+  #events .gap { color:var(--bad); } #events .spike { color:var(--out); }
+</style>
+</head>
+<body>
+<header><h1>Трафик CS2</h1><select id="agent" aria-label="Агент" hidden></select><span id="status">Подключение…</span></header>
+
+<section class="cards">
+  <div class="panel"><div class="dim">Сервер или релей</div><div class="value" id="remote" style="font-size:16px;line-height:32px">-</div></div>
+  <div class="panel"><div class="dim">Входящий</div><div class="value in" id="in">-</div></div>
+  <div class="panel"><div class="dim">Исходящий</div><div class="value out" id="out">-</div></div>
+  <div class="panel"><div class="dim">Разброс интервалов</div><div class="value" id="spread">-</div></div>
+  <div class="panel"><div class="dim">Энтропия, бит/байт</div><div class="value" id="entropy">-</div><div class="dim" id="entropyNote"></div></div>
+</section>
+
+<section class="grid">
+  <div class="panel"><h2>Битрейт, кбит/с: <span class="in">входящий</span>, <span class="out">исходящий</span></h2><canvas id="kbps"></canvas></div>
+  <div class="panel"><h2>Пакеты в секунду: <span class="in">входящие</span>, <span class="out">исходящие</span></h2><canvas id="pps"></canvas></div>
+  <div class="panel"><h2>Самая длинная пауза между входящими за секунду, мс</h2><canvas id="gap"></canvas></div>
+  <div class="panel"><h2>Размеры пакетов, байт: <span class="in">входящие</span>, <span class="out">исходящие</span></h2><canvas id="hist"></canvas></div>
+  <div class="panel"><h2>Потоки</h2><table><thead><tr><th>Удалённый адрес</th><th>Порт</th><th>Пакеты вх/исх</th><th>КБ вх/исх</th></tr></thead><tbody id="flows"></tbody></table></div>
+  <div class="panel"><h2>События</h2><ul id="events"></ul></div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const IN = css('--in'), OUT = css('--out'), BAD = css('--bad'), LINE = css('--line'), DIM = css('--dim');
+const PAD = { left: 44, right: 6, top: 8, bottom: 20 };
+
+function prepare(id, max) {
+  const canvas = $(id), ratio = devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * ratio; canvas.height = h * ratio;
+  const c = canvas.getContext('2d');
+  c.scale(ratio, ratio);
+  c.font = '11px Segoe UI, sans-serif';
+  const box = { c, x: PAD.left, y: PAD.top, w: w - PAD.left - PAD.right, h: h - PAD.top - PAD.bottom, max };
+  c.strokeStyle = LINE; c.fillStyle = DIM; c.textAlign = 'right'; c.textBaseline = 'middle';
+  for (let i = 0; i <= 2; i++) {
+    const y = box.y + box.h * i / 2;
+    c.beginPath(); c.moveTo(box.x, y); c.lineTo(box.x + box.w, y); c.stroke();
+    c.fillText(Math.round(max * (1 - i / 2)), box.x - 6, y);
+  }
+  c.textBaseline = 'top';
+  return box;
+}
+
+function niceMax(values, floor) {
+  const max = Math.max(floor, ...values), step = 10 ** Math.floor(Math.log10(max));
+  return Math.ceil(max / step * 2) / 2 * step;
+}
+
+function lines(id, series, floor) {
+  const b = prepare(id, niceMax(series.flatMap(s => s.data.map(v => v ?? 0)), floor)), c = b.c;
+  for (const { data, color } of series) {
+    c.strokeStyle = color; c.lineWidth = 1.5; c.beginPath();
+    let pen = false;
+    data.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      const x = b.x + b.w * i / (data.length - 1), y = b.y + b.h * (1 - v / b.max);
+      pen ? c.lineTo(x, y) : c.moveTo(x, y);
+      pen = true;
+    });
+    c.stroke();
+  }
+  c.fillStyle = DIM;
+  c.textAlign = 'left'; c.fillText('2 мин назад', b.x, b.y + b.h + 5);
+  c.textAlign = 'right'; c.fillText('сейчас', b.x + b.w, b.y + b.h + 5);
+}
+
+function histogram(id, p) {
+  const b = prepare(id, niceMax([...p.hist_in, ...p.hist_out], 10)), c = b.c;
+  const slot = b.w / p.hist_in.length, bar = slot * 0.4;
+  c.textAlign = 'center';
+  p.hist_in.forEach((_, i) => {
+    [[p.hist_in[i], IN], [p.hist_out[i], OUT]].forEach(([v, color], k) => {
+      const height = b.h * v / b.max;
+      c.fillStyle = color;
+      c.fillRect(b.x + slot * i + slot * 0.1 + bar * k, b.y + b.h - height, bar, height);
+    });
+    if (i % 2 === 0) { c.fillStyle = DIM; c.fillText(i * p.bin, b.x + slot * i + slot / 2, b.y + b.h + 5); }
+  });
+}
+
+const kb = n => (n / 1024).toFixed(0);
+
+let chosen = null;  // агент, выбранный вручную; иначе сервер берёт последнего активного
+$('agent').onchange = event => { chosen = event.target.value; };
+
+function renderAgents(s) {
+  const select = $('agent');
+  const key = JSON.stringify(s.agents);
+  if (select.dataset.key !== key) {
+    select.dataset.key = key;
+    select.replaceChildren(...s.agents.map(a => new Option(a.name + (a.online ? '' : ' (не на связи)'), a.name)));
+  }
+  select.hidden = s.agents.length < 2;
+  if (document.activeElement !== select) select.value = s.agent;
+}
+
+function render(s) {
+  renderAgents(s);
+  const offline = s.agents.some(a => a.name === s.agent && !a.online);
+  $('status').textContent = s.status;
+  $('status').className = offline || s.status.includes('ошибки') ? 'error' : '';
+  const p = s.primary;
+  if (p) {
+    const last = p.series.at(-1);
+    $('remote').textContent = p.remote;
+    $('in').textContent = `${last.in_kbps.toFixed(0)} кбит/с`;
+    $('out').textContent = `${last.out_kbps.toFixed(0)} кбит/с`;
+    $('spread').textContent = last.spread == null ? '-' : `${last.spread.toFixed(1)} мс`;
+    $('entropy').textContent = p.entropy == null ? '-' : p.entropy.toFixed(3);
+    $('entropyNote').textContent = p.entropy == null ? 'мало данных' : p.entropy > 7.9 ? 'похоже на шифрование' : 'есть открытая структура';
+    const pick = key => p.series.map(x => x[key]);
+    lines('kbps', [{ data: pick('in_kbps'), color: IN }, { data: pick('out_kbps'), color: OUT }], 10);
+    lines('pps', [{ data: pick('in_pps'), color: IN }, { data: pick('out_pps'), color: OUT }], 10);
+    lines('gap', [{ data: pick('max_gap'), color: BAD }], 20);
+    histogram('hist', p);
+  } else {
+    for (const id of ['remote', 'in', 'out', 'spread', 'entropy']) $(id).textContent = '-';
+    $('entropyNote').textContent = '';
+    for (const id of ['kbps', 'pps', 'gap', 'hist']) $(id).width = 0;
+  }
+  $('flows').replaceChildren(...s.flows.map(f => {
+    const row = document.createElement('tr');
+    if (!f.active) row.className = 'idle';
+    for (const text of [(f.is_primary ? '● ' : '') + f.remote, f.local_port, `${f.in_pkts} / ${f.out_pkts}`, `${kb(f.in_bytes)} / ${kb(f.out_bytes)}`]) {
+      row.insertCell().textContent = text;
+    }
+    return row;
+  }));
+  $('events').replaceChildren(...s.events.map(e => {
+    const item = document.createElement('li'), time = document.createElement('time'), text = document.createElement('span');
+    time.textContent = new Date(e.ts * 1000).toLocaleTimeString('ru-RU'); text.textContent = e.text; text.className = e.kind;
+    item.append(time, text);
+    return item;
+  }));
+}
+
+async function poll() {
+  try {
+    const response = await fetch(location.origin + '/api/state' + (chosen ? '?agent=' + encodeURIComponent(chosen) : ''));
+    if (!response.ok) throw new Error(response.status);
+    render(await response.json());
+  } catch (error) {
+    $('status').textContent = `Нет данных от программы (${error.message})`;
+    $('status').className = 'error';
+  }
+  setTimeout(poll, 1000);
+}
+poll();
+</script>
+</body>
+</html>
