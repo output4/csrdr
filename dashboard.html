@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Трафик CS2</title>
+<link rel="icon" href="data:,">
 <style>
-  :root { --bg:#14161a; --panel:#1d2026; --line:#2e333c; --text:#e6e8eb; --dim:#969ca8; --in:#4fa3ff; --out:#f0a13c; --bad:#ff6b6b; }
+  :root { color-scheme:dark; --bg:#14161a; --panel:#1d2026; --line:#2e333c; --text:#e6e8eb; --dim:#969ca8; --in:#4fa3ff; --out:#f0a13c; --bad:#ff6b6b; }
   * { box-sizing:border-box; }
   body { margin:0; padding:20px; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif; }
   header { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:baseline; margin-bottom:16px; }
@@ -29,11 +30,80 @@
   #events li { padding:3px 0; }
   #events time { color:var(--dim); margin-right:10px; }
   #events .gap { color:var(--bad); } #events .spike { color:var(--out); }
+  [hidden] { display:none !important; }
+  nav { display:flex; gap:4px; }
+  nav a { color:var(--dim); text-decoration:none; padding:4px 12px; border-radius:6px; }
+  nav a[aria-current=page] { color:var(--text); background:var(--panel); }
+  #trafficHeader { display:flex; flex-wrap:wrap; gap:4px 16px; align-items:baseline; }
+  body.map { height:100vh; display:flex; flex-direction:column; padding:10px 14px; }
+  body.map header { margin-bottom:8px; }
+  #map { flex:1; min-height:0; display:flex; flex-direction:column; gap:8px; background:var(--bg); }
+  #map:fullscreen { padding:10px 14px; }
+  .mapbar, #playbar { display:flex; flex-wrap:wrap; gap:8px 12px; align-items:center; }
+  #mapInfo { flex:1; color:var(--dim); } #mapInfo.error { color:var(--bad); }
+  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 12px; font:inherit; cursor:pointer; }
+  .mapbody { flex:1; min-height:0; display:grid; grid-template-columns:200px minmax(0,1fr) 230px; gap:12px; }
+  .mapbody aside { overflow:auto; min-height:0; }
+  .stage { position:relative; min-height:0; }
+  #mapCanvas { position:absolute; inset:0; height:100%; }
+  .team { margin-bottom:18px; } .team h2 { font-size:16px; }
+  .player { display:grid; grid-template-columns:minmax(0,1fr) auto; padding:3px 0 5px; }
+  .player span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .player i { grid-column:1/-1; height:3px; border-radius:2px; }
+  .player.dead { color:var(--dim); }
+  .hp { font-variant-numeric:tabular-nums; }
+  .kill { display:block; width:100%; text-align:left; border:0; background:none; padding:4px 0; }
+  .kill.future { opacity:.35; }
+  .kill b { font-weight:600; }
+  .fact { display:flex; justify-content:space-between; gap:12px; padding:3px 0; }
+  .fact + h2 { margin-top:18px; }
+  .track { flex:1; min-width:200px; position:relative; }
+  .track input { width:100%; margin:0; display:block; }
+  #marks { position:relative; height:6px; margin:0 8px; }
+  #marks i { position:absolute; width:2px; height:6px; }
+  #clock { font-variant-numeric:tabular-nums; }
+  @media (max-width:900px) {
+    .mapbody { grid-template-columns:1fr 1fr; grid-template-rows:minmax(0,1fr) 150px; }
+    .stage { grid-column:1/-1; order:-1; }
+  }
 </style>
 </head>
 <body>
-<header><h1>Трафик CS2</h1><select id="agent" aria-label="Агент" hidden></select><span id="status">Подключение…</span></header>
+<header>
+  <nav><a id="tabTraffic" href="#traffic">Трафик</a><a id="tabMap" href="#map">Карта</a></nav>
+  <div id="trafficHeader"><h1>Трафик CS2</h1><select id="agent" aria-label="Агент" hidden></select><span id="status">Подключение…</span></div>
+</header>
 
+<main id="map" hidden>
+  <div class="mapbar">
+    <select id="source" aria-label="Что показывать"></select>
+    <span id="mapInfo">Подключение…</span>
+    <select id="layer" aria-label="Уровень карты" hidden></select>
+    <select id="heat" aria-label="Тепловая карта" hidden>
+      <option value="off">Без тепловой карты</option>
+      <option value="all">Тепло: все</option>
+      <option value="3">Тепло: CT</option>
+      <option value="2">Тепло: T</option>
+    </select>
+    <button id="full" type="button">На весь экран</button>
+  </div>
+  <div class="mapbody">
+    <aside id="teams"></aside>
+    <div class="stage"><canvas id="mapCanvas"></canvas></div>
+    <aside id="feed"></aside>
+  </div>
+  <div id="playbar" hidden>
+    <button id="play" type="button">Играть</button>
+    <select id="round" aria-label="Раунд"></select>
+    <div class="track"><div id="marks"></div><input id="time" type="range" min="0" step="0.05" value="0" aria-label="Время раунда"></div>
+    <span id="clock"></span>
+    <select id="speed" aria-label="Скорость">
+      <option value="0.5">0,5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option><option value="8">8x</option>
+    </select>
+  </div>
+</main>
+
+<div id="traffic">
 <section class="cards">
   <div class="panel"><div class="dim">Сервер или релей</div><div class="value" id="remote" style="font-size:16px;line-height:32px">-</div></div>
   <div class="panel"><div class="dim">Входящий</div><div class="value in" id="in">-</div></div>
@@ -50,6 +120,7 @@
   <div class="panel"><h2>Потоки</h2><table><thead><tr><th>Удалённый адрес</th><th>Порт</th><th>Пакеты вх/исх</th><th>КБ вх/исх</th></tr></thead><tbody id="flows"></tbody></table></div>
   <div class="panel"><h2>События</h2><ul id="events"></ul></div>
 </section>
+</div>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -169,6 +240,7 @@ function render(s) {
 }
 
 async function poll() {
+  if ($('traffic').hidden) return setTimeout(poll, 250);
   try {
     const response = await fetch(location.origin + '/api/state' + (chosen ? '?agent=' + encodeURIComponent(chosen) : ''));
     if (!response.ok) throw new Error(response.status);
@@ -181,5 +253,6 @@ async function poll() {
 }
 poll();
 </script>
+<script src="/map.js"></script>
 </body>
 </html>

@@ -18,6 +18,7 @@ import webbrowser
 
 import capture
 from analyzer import Analyzer
+from library import Library
 from protocol import DEFAULT_PORT, TOKEN_FILE, load_token, port_number
 from server import Hub, make_server
 from uploader import Uploader
@@ -100,7 +101,7 @@ def main():
         else:
             hub, agent = Hub(), LocalAgent(source)
             hub.agents[args.name] = agent
-            server = make_server("127.0.0.1", args.port or DEFAULT_PORT, hub, None)
+            server = make_server("127.0.0.1", args.port or DEFAULT_PORT, hub, None, Library())
             consume = agent.analyzer.add
         writer = capture.PcapWriter(args.record) if args.record else None
     except (OSError, ValueError) as error:

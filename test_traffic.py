@@ -13,6 +13,7 @@ import unittest
 
 import capture
 from analyzer import Analyzer
+from library import Library
 from protocol import decode_batch, encode_batch, port_number
 from server import Hub, make_server
 from uploader import Uploader
@@ -119,7 +120,9 @@ class DeliveryTests(unittest.TestCase):
 
     def start_server(self, port=0):
         hub = Hub()
-        server = make_server("127.0.0.1", port, hub, self.TOKEN)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        server = make_server("127.0.0.1", port, hub, self.TOKEN, Library(folder.name))
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
